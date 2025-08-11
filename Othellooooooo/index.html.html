@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>オセロ＋特殊効果（コスト制＋二回行動）</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      text-align: center;
+      background: #f0f0f0;
+    }
+    #board {
+      display: grid;
+      grid-template-columns: repeat(8, 50px);
+      grid-template-rows: repeat(8, 50px);
+      gap: 2px;
+      width: fit-content;
+      margin: 20px auto;
+    }
+    .cell {
+      width: 50px;
+      height: 50px;
+      background-color: green;
+      position: relative;
+      cursor: pointer;
+    }
+    .highlight {
+      background-color: rgba(255, 255, 0, 0.5) !important;
+    }
+    .stone {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      position: absolute;
+      top: 5px;
+      left: 5px;
+    }
+    .black { background-color: black; }
+    .white { background-color: white; }
+    #status {
+      text-align: center;
+      font-size: 20px;
+      margin-top: 10px;
+    }
+    #cost-display {
+      font-size: 16px;
+      margin-top: 5px;
+    }
+    #controls, #effects {
+      text-align: center;
+      margin-top: 10px;
+    }
+    button {
+      margin: 5px;
+      padding: 8px 16px;
+      font-size: 16px;
+    }
+
+    /* 効果の説明セクション */
+    #effect-description {
+      position: fixed;
+      top: 80px;
+      left: 20px;
+      width: 260px;
+      background-color: #fff;
+      border: 2px solid #ccc;
+      padding: 15px;
+      font-size: 14px;
+      line-height: 1.6;
+      box-shadow: 2px 2px 8px rgba(0,0,0,0.1);
+      text-align: left;
+      z-index: 1000;
+    }
+    #effect-description h2 {
+      margin-top: 0;
+      font-size: 16px;
+      color: #333;
+    }
+    #effect-description ul {
+      padding-left: 15px;
+      margin: 0;
+    }
+    #effect-description li {
+      margin-bottom: 10px;
+    }
+  </style>
+</head>
+<body>
+  <h1>オセロ＋特殊効果（コスト制＋二回行動）</h1>
+
+  <!-- 効果の説明セクション -->
+  <div id="effect-description">
+    <h2>効果の説明</h2>
+    <ul>
+      <li><strong>変化のささやき：</strong> 相手の石を1〜3個ランダムに自分の色に変える（コスト2）</li>
+      <li><strong>変化の奔流：</strong> 相手の石を2〜6個ランダムに自分の色に変える（コスト3）</li>
+      <li><strong>変化の嵐：</strong> 相手の石をランダムに9個選び、自分の色に変える（コスト4）</li>
+      <li><strong>二重の意志：</strong> このターンだけ石を2回置ける（次ターンは通常に戻る）（コスト3）</li>
+    </ul>
+  </div>
+
+  <div id="status">手番: 黒</div>
+  <div id="cost-display">
+    黒のコスト: <span id="black-cost">0</span>　
+    白のコスト: <span id="white-cost">0</span>
+  </div>
+  <div id="board"></div>
+  <div id="effects">
+    <button onclick="effectSingleConvert()">変化のささやき</button>
+    <button onclick="effectDoubleConvert()">変化の奔流</button>
+    <button onclick="effectAreaConvert()">変化の嵐</button>
+  </div>
+  <div id="controls">
+    <button onclick="activateDoubleAction()">二重の意志</button>
+    <button onclick="initBoard()">リスタート</button>
+  </div>
+
+  <script>
+    const board = document.getElementById("board");
+    const status = document.getElementById("status");
+
+    let cells = [];
+    let boardState = [];
+    let currentPlayer = "black";
+    let doubleActionThisTurn = false;
+    let actionCount = 0;
+
+    let blackCost = 0;
+    let whiteCost = 0;
+    let blackTurnCount = 0;
+    let whiteTurnCount = 0;
+
+    const directions = [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]];
+
+    function updateCostDisplay() {
+      document.getElementById("black-cost").textContent = blackCost;
+      document.getElementById("white-cost").textContent = whiteCost;
+    }
+
+    function createStone(color) {
+      const stone = document.createElement("div");
+      stone.classList.add("stone", color);
+      return stone;
+    }
+
+    function initBoard() {
+      board.innerHTML = "";
+      cells = [];
+      boardState = Array(8).fill(null).map(() => Array(8).fill(null));
+      currentPlayer = "black";
+      actionCount = 0;
+      doubleActionThisTurn = false;
+      blackCost = 0;
+      whiteCost = 0;
+      blackTurnCount = 0;
+      whiteTurnCount = 0;
+      updateCostDisplay();
+      status.textContent = "手番: 黒";
+
+      for (let i = 0; i < 8; i++) {
+        for (let j = 0; j < 8; j++) {
+          const cell = document.createElement("div");
+          cell.classList.add("cell");
+          cell.addEventListener("click", () => placeStone(i, j));
+          board.appendChild(cell);
+          cells.push(cell);
+        }
+      }
+
+      boardState[3][3] = "white";
+      boardState[3][4] = "black";
+      boardState[4][3] = "black";
+      boardState[4][4] = "white";
+
+      cells[3 * 8 + 3].appendChild(createStone("white"));
+      cells[3 * 8 + 4].appendChild(createStone("black"));
+      cells[4 * 8 + 3].appendChild(createStone("black"));
+      cells[4 * 8 + 4].appendChild(createStone("white"));
+
+      highlightValidMoves();
+    }
+    function getFlippableStones(x, y, color) {
+      if (boardState[x][y] !== null) return [];
+      const opponent = color === "black" ? "white" : "black";
+      let flippable = [];
+
+      for (let [dx, dy] of directions) {
+        let path = [];
+        let i = x + dx, j = y + dy;
+        while (i >= 0 && i < 8 && j >= 0 && j < 8) {
+          if (boardState[i][j] === opponent) {
+            path.push([i, j]);
+          } else if (boardState[i][j] === color) {
+            if (path.length > 0) flippable.push(...path);
+            break;
+          } else break;
+          i += dx; j += dy;
+        }
+      }
+      return flippable;
+    }
+
+    function getValidMoves(color) {
+      let moves = [];
+      for (let i = 0; i < 8; i++) {
+        for (let j = 0; j < 8; j++) {
+          if (getFlippableStones(i, j, color).length > 0) moves.push([i, j]);
+        }
+      }
+      return moves;
+    }
+
+    function highlightValidMoves() {
+      cells.forEach(cell => cell.classList.remove("highlight"));
+      const validMoves = getValidMoves(currentPlayer);
+      validMoves.forEach(([i, j]) => {
+        cells[i * 8 + j].classList.add("highlight");
+      });
+    }
+
+    function placeStone(x, y) {
+      const flips = getFlippableStones(x, y, currentPlayer);
+      if (flips.length === 0) return;
+
+      boardState[x][y] = currentPlayer;
+      cells[x * 8 + y].appendChild(createStone(currentPlayer));
+
+      for (let [i, j] of flips) {
+        boardState[i][j] = currentPlayer;
+        const cell = cells[i * 8 + j];
+        cell.innerHTML = "";
+        cell.appendChild(createStone(currentPlayer));
+      }
+
+      actionCount++;
+      if (doubleActionThisTurn && actionCount < 2) {
+        highlightValidMoves();
+        return;
+      }
+
+      doubleActionThisTurn = false;
+      actionCount = 0;
+      switchTurn();
+    }
+
+    function switchTurn() {
+      currentPlayer = currentPlayer === "black" ? "white" : "black";
+      status.textContent = `手番: ${currentPlayer === "black" ? "黒" : "白"}`;
+
+      if (currentPlayer === "black") {
+        blackTurnCount++;
+        if (blackTurnCount >= 2) {
+          blackCost++;
+          blackTurnCount = 0;
+        }
+      } else {
+        whiteTurnCount++;
+        if (whiteTurnCount >= 2) {
+          whiteCost++;
+          whiteTurnCount = 0;
+        }
+      }
+
+      updateCostDisplay();
+      highlightValidMoves();
+    }
+
+    function getOpponentStones() {
+      const opponent = currentPlayer === "black" ? "white" : "black";
+      let list = [];
+      for (let i = 0; i < 8; i++) {
+        for (let j = 0; j < 8; j++) {
+          if (boardState[i][j] === opponent) list.push([i, j]);
+        }
+      }
+      return list;
+    }
+
+    function effectSingleConvert() {
+      const cost = 2;
+      if ((currentPlayer === "black" && blackCost < cost) ||
+          (currentPlayer === "white" && whiteCost < cost)) {
+        alert("コストが足りません");
+        return;
+      }
+
+      if (currentPlayer === "black") blackCost -= cost;
+      else whiteCost -= cost;
+      updateCostDisplay();
+
+      const targets = getOpponentStones();
+      if (targets.length === 0) return alert("相手の石がありません");
+
+      const count = Math.min(3, targets.length);
+      const selected = targets.sort(() => Math.random() - 0.5).slice(0, count);
+      selected.forEach(([i, j]) => {
+        boardState[i][j] = currentPlayer;
+        const idx = i * 8 + j;
+        cells[idx].innerHTML = "";
+        cells[idx].appendChild(createStone(currentPlayer));
+      });
+
+      highlightValidMoves();
+    }
+
+    function effectDoubleConvert() {
+      const cost = 3;
+      if ((currentPlayer === "black" && blackCost < cost) ||
+          (currentPlayer === "white" && whiteCost < cost)) {
+        alert("コストが足りません");
+        return;
+      }
+
+      if (currentPlayer === "black") blackCost -= cost;
+      else whiteCost -= cost;
+      updateCostDisplay();
+
+      const targets = getOpponentStones();
+      if (targets.length === 0) return alert("相手の石がありません");
+
+      const count = Math.min(6, Math.max(2, targets.length));
+      const selected = targets.sort(() => Math.random() - 0.5).slice(0, count);
+      selected.forEach(([i, j]) => {
+        boardState[i][j] = currentPlayer;
+        const idx = i * 8 + j;
+        cells[idx].innerHTML = "";
+        cells[idx].appendChild(createStone(currentPlayer));
+      });
+
+      highlightValidMoves();
+    }
+
+    function effectAreaConvert() {
+      const cost = 4;
+      if ((currentPlayer === "black" && blackCost < cost) ||
+          (currentPlayer === "white" && whiteCost < cost)) {
+        alert("コストが足りません");
+        return;
+      }
+
+      if (currentPlayer === "black") blackCost -= cost;
+      else whiteCost -= cost;
+      updateCostDisplay();
+
+      const targets = getOpponentStones();
+      if (targets.length === 0) return alert("相手の石がありません");
+
+      const selected = targets.sort(() => Math.random() - 0.5).slice(0, Math.min(9, targets.length));
+      selected.forEach(([i, j]) => {
+        boardState[i][j] = currentPlayer;
+        const idx = i * 8 + j;
+        cells[idx].innerHTML = "";
+        cells[idx].appendChild(createStone(currentPlayer));
+      });
+
+      highlightValidMoves();
+    }
+
+    function activateDoubleAction() {
+      const cost = 3;
+      if ((currentPlayer === "black" && blackCost < cost) ||
+          (currentPlayer === "white" && whiteCost < cost)) {
+        alert("コストが足りません");
+        return;
+      }
+
+      if (currentPlayer === "black") blackCost -= cost;
+      else whiteCost -= cost;
+      updateCostDisplay();
+
+      doubleActionThisTurn = true;
+      alert("このターンは二回行動できます");
+    }
+    initBoard();
+  </script>
+
+  <!-- Firebase SDKの読み込み -->
+  <script src="https://www.gstatic.com/firebasejs/10.3.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.3.1/firebase-database.js"></script>
+
+  <!-- Firebase初期化 -->
+  <script>
+    const firebaseConfig = {
+      apiKey: "AIzaSyCL0jtoNy0oaWbiKJTRcYisV2IpWp82gVA",
+      authDomain: "othellooooooo-73fdb.firebaseapp.com",
+      databaseURL: "https://othellooooooo-73fdb.firebaseio.com",
+      projectId: "othellooooooo-73fdb",
+      storageBucket: "othellooooooo-73fdb.appspot.com",
+      messagingSenderId: "960646228387",
+      appId: "1:960646228387:web:c782d0584403776f431216"
+    };
+
+    const app = firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+  </script>
+</body>
+</html>
